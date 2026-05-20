@@ -1,0 +1,120 @@
+name: Deploy to Render
+
+# 推送到 main 时触发；也支持手动触发并选择部署目标。
+# 通过 Render Deploy Hook 通知 Render 拉取最新代码并重新构建。
+#
+# 所需 Secrets（仓库 Settings → Secrets and variables → Actions）：
+#   RENDER_BACKEND_DEPLOY_HOOK   - 后端服务的 Deploy Hook URL
+#   RENDER_FRONTEND_DEPLOY_HOOK  - 前端服务的 Deploy Hook URL
+#
+# Deploy Hook 获取方式：
+#   Render Dashboard → 选择服务 → Settings → Deploy Hook → Copy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "要部署的服务"
+        required: true
+        default: "both"
+        type: choice
+        options: [both, backend, frontend]
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'render.yaml'
+            frontend:
+              - 'frontend/**'
+              - 'render.yaml'
+
+  deploy-backend:
+    name: Deploy backend
+    needs: detect-changes
+    if: |
+      (github.event_name == 'push' && needs.detect-changes.outputs.backend == 'true') ||
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.target == 'both' || inputs.target == 'backend'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render backend deploy
+        env:
+          HOOK: ${{ secrets.RENDER_BACKEND_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_BACKEND_DEPLOY_HOOK is not set"
+            exit 1
+          fi
+          echo "Triggering backend deploy..."
+          curl -fsSL -X POST "$HOOK"
+          echo ""
+          echo "✅ Backend deploy hook triggered"
+
+  deploy-frontend:
+    name: Deploy frontend
+    needs: detect-changes
+    if: |
+      (github.event_name == 'push' && needs.detect-changes.outputs.frontend == 'true') ||
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.target == 'both' || inputs.target == 'frontend'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render frontend deploy
+        env:
+          HOOK: ${{ secrets.RENDER_FRONTEND_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_FRONTEND_DEPLOY_HOOK is not set"
+            exit 1
+          fi
+          echo "Triggering frontend deploy..."
+          curl -fsSL -X POST "$HOOK"
+          echo ""
+          echo "✅ Frontend deploy hook triggered"
+
+  smoke-test:
+    name: Post-deploy smoke test
+    needs: [deploy-backend, deploy-frontend]
+    if: always() && (needs.deploy-backend.result == 'success' || needs.deploy-frontend.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for Render to start build
+        run: sleep 90
+
+      - name: Ping backend /api/health (with retry)
+        if: needs.deploy-backend.result == 'success'
+        env:
+          URL: ${{ vars.BACKEND_PUBLIC_URL }}
+        run: |
+          if [ -z "$URL" ]; then
+            echo "::warning::Variable BACKEND_PUBLIC_URL not set; skipping health check"
+            exit 0
+          fi
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "Attempt $i: GET $URL/api/health"
+            if curl -fsS --max-time 10 "$URL/api/health" >/dev/null; then
+              echo "✅ Backend healthy"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Backend health check failed after 10 attempts"
+          exit 1

@@ -1,0 +1,49 @@
+# Render.com Blueprint
+# 一键创建后端 Web Service + 前端 Static Site
+# 部署后请在 Render Dashboard 为后端服务补充所有 sync: false 的环境变量
+services:
+  # ---------------- 后端 API ----------------
+  - type: web
+    name: stock-insight-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: FINNHUB_API_KEY
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com
+      - key: LLM_MODEL
+        value: deepseek-chat
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: LOG_LEVEL
+        value: INFO
+
+  # ---------------- 前端 Static Site ----------------
+  - type: web
+    name: stock-insight-web
+    runtime: static
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false   # 填后端服务的公网 URL，如 https://stock-insight-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
