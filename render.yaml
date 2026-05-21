@@ -7,7 +7,7 @@ services:
     name: stock-insight-api
     runtime: python
     plan: free
-    region: singapore
+    region: Ohio (US East)
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
